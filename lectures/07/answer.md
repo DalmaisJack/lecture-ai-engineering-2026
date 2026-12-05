@@ -77,8 +77,8 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎
-- やったこと：初回デプロイで、plan で作られるもの（36 件、すべて作成で削除・置き換えなし）と権限を読んでから apply した。公開 URL でログインから回答まで通し、ログイン前の API が 401 になることと、Lambda のログで使ったモデル・トークン数・実行時間を確かめ、ログの実測値から月額を試算した
+- どこまで進んだか：発展1（発展2 は判断の基準まで）
+- やったこと：基礎で初回デプロイ（plan で 36 件すべて作成・削除なしと権限を読んでから apply）と、公開 URL での動作・ログ・月額の確認をした。実装では応答指示を 1 行加え、同じ質問で出力・応答時間・料金の前後を比べてから元に戻した。発展1では接続先を Gemini API に変え（キーは Secrets Manager）、失敗を先に観測してから組み込み、動作を確かめて元の Bedrock に戻した
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - 動作：2026-12-05 23:49:02（日本時間）に、画面から「クラウドとは何ですか？」を送った。`Using model` は us.amazon.nova-lite-v1:0、usage は入力 68・出力 512 tokens で、stopReason が max_tokens だった（回答が「パブリッククラウド」の途中で切れた）。REPORT の Duration は 2,468.63 ms。入力が 68 tokens と多いのは、直前のやりとり（質問と 50 tokens の回答）が会話の履歴として一緒に送られたため。同じ質問を履歴なしで Lambda に直接送ると（23:49:49）、入力 8・出力 364 tokens、stopReason は end_turn、Duration は 2,375.00 ms だった。最初の呼び出し（23:47:34）はコールドスタートで、Init Duration 359.46 ms、Duration 5,741.74 ms、Billed Duration 6,102 ms。Billed Duration は Duration に Init Duration を足した値で、起動の時間も課金の対象になっていた。メモリは 128 MB のうち最大 92 MB を使った
   - 公開範囲：画面（CloudFront の URL）は、URL を知っていれば誰でも開ける。画面ファイルを置いた S3 は一般公開を禁止し、この CloudFront からの読み取りだけを許可している（HTTP は HTTPS に転送）。ログインできるのは `allowed_emails` の 1 アドレスだけで、画面からのサインアップはできない（管理者だけがユーザーを作れる。ログインに失敗しても、ユーザーがいるかどうかは答えない）。API（POST /chat）は Cognito のトークンがないと API Gateway が 401 を返し、Lambda は呼ばれない（ログインせずに `curl` で呼んで HTTP/2 401 になり、Lambda のログにも出ないことを確かめた）。認証がないのは CORS の確認（OPTIONS）だけ。Lambda と Bedrock は直接公開しておらず、Lambda を呼べるのは API Gateway の POST /chat だけ。ログインしないとできないのは質問の送信で、画面の HTML・JS と config.js（API の URL と Cognito の ID）は見えるが、これはブラウザ用の公開情報で秘密ではない
@@ -98,34 +98,67 @@
 
   - 会話が続いて 1 回あたり入力 2,000・出力 500 tokens になると、推論は $4.80／月（講義 p.95 の仮定）。利用者が 10 倍（200,000 回／月）になると、推論は $15.14／月
   - 無料利用枠の条件：Lambda（毎月 100 万リクエスト・40 万 GB 秒）、CloudFront（毎月 1 TB・1,000 万リクエスト）、Cognito の Lite と Essentials（毎月 1 万 MAU）には期限のない枠があり、この規模なら収まる。API Gateway の 12 か月の枠や、新しいアカウントのクレジットはアカウントの条件しだいなので、料金ページで確かめる。Bedrock の推論には無料利用枠がない
-- AI ツールを使った箇所と、自分で確かめた範囲：Claude（claude.ai）に、手順の整理、補助のコマンドとスクリプト（plan とログの伏せ字表示、月額試算）、answer.md の下書きを手伝ってもらった。plan・apply・ログ・画面での動作は自分で実行して読み、適用などの判断は自分で行った
-- 気づき・疑問：無料利用枠を引く前では、推論（$1.51）と Cognito（$1.50）がほぼ同じで最大の項目だった。ただし Cognito の Essentials は月 1 万 MAU まで無料なので、この規模で実際に払うのはほぼ推論だけになる。推論の費用の約 98% は出力で（1 回あたり出力 309 tokens に対して入力 27 tokens、単価も出力が入力の 4 倍）、回答の長さが費用を決める。今回は `maxTokens` が 512 のため、詳しく答える質問では回答が途中で切れた（stopReason: max_tokens）。上限を上げると切れにくくなるが、費用と待ち時間が増える。応答指示で短くまとめさせるほうがよいのではないかと考えた（実装で試す）。また、会話を続けると、それまでの履歴がすべて入力になるので、入力トークンは会話が長くなるほど増える（index.py が履歴を 20 件までに絞っている理由がわかった）。ログインでは、招待メールの仮パスワードを手で打っても Incorrect username or password になった。このメッセージは、アドレスが違うときもパスワードが違うときも同じ（登録されているアドレスを外から調べられないようにする設定）なので、画面からは原因が分からなかった。AWS CLI でユーザーの状態（FORCE_CHANGE_PASSWORD）を確かめ、`admin-set-user-password` で自分のパスワードを設定してログインした
+- AI ツールを使った箇所と、自分で確かめた範囲：Claude（claude.ai）に、手順の整理、補助のコマンドとスクリプト（plan とログの伏せ字表示、月額試算）、発展1 の index.py（Gemini 版）と lambda.tf の変更案、answer.md の下書きを手伝ってもらった。plan・apply・ログ・画面での動作は自分で実行して読み、適用してよいか・元に戻すかの判断は自分で行った。Gemini の失敗の観測（A〜E）も、自分で送って結果を確かめた
+- 気づき・疑問：無料利用枠を引く前では、推論（$1.51）と Cognito（$1.50）がほぼ同じで最大の項目だった。ただし Cognito の Essentials は月 1 万 MAU まで無料なので、この規模で実際に払うのはほぼ推論だけになる。推論の費用の約 98% は出力で（1 回あたり出力 309 tokens に対して入力 27 tokens、単価も出力が入力の 4 倍）、回答の長さが費用を決める。今回は `maxTokens` が 512 のため、詳しく答える質問では回答が途中で切れた（stopReason: max_tokens）。上限を上げると切れにくくなるが、費用と待ち時間が増える。応答指示で短くまとめさせるほうがよいのではないかと考えた（実装で試す）。また、会話を続けると、それまでの履歴がすべて入力になるので、入力トークンは会話が長くなるほど増える（index.py が履歴を 20 件までに絞っている理由がわかった）。ログインでは、招待メールの仮パスワードを手で打っても Incorrect username or password になった。このメッセージは、アドレスが違うときもパスワードが違うときも同じ（登録されているアドレスを外から調べられないようにする設定）なので、画面からは原因が分からなかった。AWS CLI でユーザーの状態（FORCE_CHANGE_PASSWORD）を確かめ、`admin-set-user-password` で自分のパスワードを設定してログインした。発展1 では、API ごとに認証（IAM と API キー）、リクエストの形（messages と contents、content と parts、assistant と model）、トークン数の置き場所（usage と usageMetadata）がすべて違い、1 か所でも合わないと動かないことを体感した。特に役割の名前の違いはエラーにならなかったので、エラーが出ないことを「正しい」と思い込まないようにしたい。キーを Terraform の変数で渡すと state に平文で残るため、値は CLI で保管庫に入れ、Terraform は ARN だけを扱うという分担の意味がわかった。Bedrock を使わなくなっても Bedrock の権限は残っていたので、本番なら外すべきだと思った
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：`simplechat/lambda/index.py` の `request_payload` に、応答指示 `"system": [{"text": "日本語で、3文以内で簡潔に答えてください。"}]` を 1 行加えた。基礎の月額試算で、推論の費用の約 98% が出力（単価も入力の 4 倍）だと分かったことと、`maxTokens` 512 で回答が途中で切れた（stopReason: max_tokens）ことから、回答を短くまとめさせれば、費用・待ち時間・途中で切れる問題をまとめて減らせると考えた
+- plan の差分（最後の行と、変わるリソース）：Plan: 0 to add, 1 to change, 0 to destroy.（`aws_lambda_function.chat` の update in-place だけで、削除・置き換えはない）
+
+```text
+  # aws_lambda_function.chat will be updated in-place
+  ~ resource "aws_lambda_function" "chat" {
+        id                             = "simplechat-chat"
+      ~ last_modified                  = "2026-12-05T14:25:00.806+0000" -> (known after apply)
+      ~ source_code_hash               = "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM=" -> "UqcuuywDOzruDG6sAoz3COEplNVdHyoeqidjwM+TIpc="
+        tags                           = {}
+        # (30 unchanged attributes hidden)
+
+        # (4 unchanged blocks hidden)
+    }
+```
+
+- 変更の前後の結果（同じ質問での違い）：「クラウドとは何ですか？」を、履歴なしで Lambda に直接送って比べた（apply は Apply complete! Resources: 0 added, 1 changed, 0 destroyed.）。変更前は入力 8・出力 364 tokens、stopReason end_turn、Duration 2,375.00 ms で、IaaS・PaaS・SaaS と利点を箇条書きにした長い回答だった。変更後（2 回目）は入力 25・出力 42 tokens、end_turn、Duration 561.35 ms で、3 文の短い回答になった。出力は約 9 分の 1、応答時間は約 4 分の 1。入力は応答指示の分だけ 17 tokens 増えたが、1 回あたりの推論の料金は $0.0000878 から $0.0000116 へ約 87% 下がった（この質問を月 20,000 回なら $1.76 → $0.23）。変更直後の 1 回目は Duration 4,494.52 ms と遅かった。新しいコードでの起動（Init Duration 348.29 ms）と、共有の Bedrock への切り替え（ログに Switching の行が出た）が重なったため。短くなったぶん、サービスモデルの説明などの詳しさは失われるので、用途に合わせて指示を選ぶ必要がある
+- 戻し方と、戻した結果：`git restore simplechat/lambda/index.py` で戻し、plan（Plan: 0 to add, 1 to change, 0 to destroy.）を読んでから apply した（Apply complete! Resources: 0 added, 1 changed, 0 destroyed.）。同じ質問で、出力 397 tokens（end_turn）の長い回答に戻り、ログの `Using model:` も us.amazon.nova-lite-v1:0 であることを確かめた
 
 ### 発展1 の記録
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
-- 接続先と、使ったモデル：
-- API の仕様（認証・リクエストとレスポンスの形）：
-- API キーの渡し方：
-- 観測した失敗と、その原因・修正の根拠：
+- 接続先と、使ったモデル：Gemini API（Google AI Studio の無料枠）、`gemini-3.5-flash-lite`
+- API の仕様（認証・リクエストとレスポンスの形）：`POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`。認証はヘッダー `x-goog-api-key`（Bedrock は Lambda の実行ロールの IAM 権限で、キーは要らない）。リクエストは、`contents` の各要素が `role`（`user`／`model`）と `parts: [{"text": ...}]` で、生成の設定は `generationConfig`（`maxOutputTokens`・`temperature`・`topP`）。回答は `candidates[0].content.parts` の `text`、終わり方は `finishReason`、トークン数は `usageMetadata`（`promptTokenCount`・`candidatesTokenCount`）。parts には `thoughtSignature` が付くことがあり、考えた過程の部分（`thought`）は回答から除いた。画面とやりとりする履歴の役割は `assistant` のままにし、Gemini に送るときだけ `model` に変えた
+- API キーの渡し方：AWS CLI で Secrets Manager に保存した（名前 `simplechat/gemini-api-key`。Terraform の変数で渡すと state に平文で残るため）。Terraform では `data "aws_secretsmanager_secret"` で名前から ARN を探すだけにして（キーの値は state に入らない）、このシークレットだけを対象にした `secretsmanager:GetSecretValue` を実行ロールに付け、ARN を環境変数 `GEMINI_SECRET_ARN` で渡した。Lambda は最初の呼び出しでだけキーを読み、グローバル変数に入れて使い回す。plan は Plan: 1 to add, 1 to change, 0 to destroy.（権限の追加と Lambda の更新）、apply は Apply complete! Resources: 1 added, 1 changed, 0 destroyed.
+- 観測した失敗と、その原因・修正の根拠：組み込む前に、Codespaces から `curl` で 1 リクエストずつ、わざと Bedrock の形のまま崩して送った
+
+| | 送り方 | 結果 | 合っていなかったもの |
+|---|---|---|---|
+| A | 正しい形 | HTTP 200（入力 9・出力 37 tokens） | （成功） |
+| B | キーを付けない | HTTP 403 PERMISSION_DENIED: Permission denied on the service. | 認証 |
+| C | 役割が `assistant` のまま | HTTP 200（エラーにならない） | 入力（役割の名前） |
+| D | 本文が `content` のまま | HTTP 400 INVALID_ARGUMENT: Unknown name "content" at 'contents[0]' | 入力（JSON の形） |
+| E | モデル名が Bedrock の ID のまま | HTTP 404 NOT_FOUND: models/us.amazon.nova-lite-v1:0 is not found | 接続先（パス） |
+
+B は認証の不一致なので、ヘッダー `x-goog-api-key` を付け、キーは Secrets Manager から読むようにした。D は入力の形の不一致なので、本文を `parts` の形に変えた。E は呼び出し先（モデル名）の不一致なので、`model_id` を Gemini のモデル名にした。C は 400 になると予想したが、200 で返ってきた。仕様では役割は `user` と `model` なので、エラーにならないぶん、役割が正しく伝わっているかを応答だけでは確かめられない「気づきにくい不一致」だと考え、送るときに `model` に変える処理を入れた。組み込んだあとは失敗なく動いた
+
 - 動作の結果（Lambda のログなど）：
-- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+
+```text
+2026-12-05T15:07:16.702000+00:00 2026/12/05/[$LATEST]0ca7f3c38a3d4f8590b3f8185dd23532 Using model: gemini-3.5-flash-lite
+2026-12-05T15:07:22.371000+00:00 2026/12/05/[$LATEST]0ca7f3c38a3d4f8590b3f8185dd23532 REPORT RequestId: 680afcca-a084-462d-a777-f8f8d3220e67       Duration: 5668.16 ms     Billed Duration: 6026 ms        Memory Size: 128 MB      Max Memory Used: 91 MB   Init Duration: 356.99 ms
+```
+
+`Gemini response:` の行（長いので要点だけ）：`finishReason` は STOP、`usageMetadata` は promptTokenCount 6・candidatesTokenCount 411・totalTokenCount 417、`modelVersion` は gemini-3.5-flash-lite。「クラウドとは何ですか？」に、オンプレミスとの違いや身近な例を交えた回答が返った
+
+- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：`git restore simplechat/lambda/index.py simplechat/terraform/lambda.tf` で戻し、`terraform.tfvars` の `model_id` を us.amazon.nova-lite-v1:0 に書き直した。plan は Plan: 0 to add, 1 to change, 1 to destroy.（発展1 で足した権限 `aws_iam_role_policy.chat_lambda_gemini_secret` の削除と、`aws_lambda_function.chat` の更新）、apply は Apply complete! Resources: 0 added, 1 changed, 1 destroyed.。ログは `Using model: us.amazon.nova-lite-v1:0`。シークレットは残してあり、片付けで削除する
 
 ### 発展2 の記録
 
 <!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
 
-- 2-1 判断の基準（Green を出す前に決めたもの）：
+- 2-1 判断の基準（Green を出す前に決めたもの）：Green のエラー（ログの `Error:` の行）が 0 件、Green の平均応答時間（REPORT の Duration。Init Duration がある行＝コールドスタートは除く）が Blue の 2 倍以下、Green の回答が質問に沿っていて途中で切れていない（`Bedrock response` の本文を読み、stopReason が end_turn）。Green の呼び出しが 3 件未満なら、30 回を追加してから判断する。1 つでも満たさなければ切り戻す
 - 2-1 Green の変更：
 - 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
 - 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
