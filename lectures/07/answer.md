@@ -77,8 +77,8 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：発展2（2-1 まで。2-2 は下の欄）
-- やったこと：基礎で初回デプロイ（plan で 36 件すべて作成・削除なしと権限を読んでから apply）と、公開 URL での動作・ログ・月額の確認をした。実装では応答指示を 1 行加え、同じ質問で出力・応答時間・料金の前後を比べてから元に戻した。発展1では接続先を Gemini API に変え（キーは Secrets Manager）、失敗を先に観測してから組み込み、動作を確かめて元の Bedrock に戻した。発展2 の 2-1 では、Lambda のバージョンとエイリアスで、Green（Nova Micro）に 10% だけ流して基準に照らして比べ、全体を切り替えたあと、時間を測って切り戻し、Terraform を通さない切り戻しでコードと実物のずれも確かめた
+- どこまで進んだか：発展2
+- やったこと：基礎で初回デプロイ（plan で 36 件すべて作成・削除なしと権限を読んでから apply）と、公開 URL での動作・ログ・月額の確認をした。実装では応答指示を 1 行加え、同じ質問で出力・応答時間・料金の前後を比べてから元に戻した。発展1では接続先を Gemini API に変え（キーは Secrets Manager）、失敗を先に観測してから組み込み、動作を確かめて元の Bedrock に戻した。発展2 の 2-1 では、Lambda のバージョンとエイリアスで、Green（Nova Micro）に 10% だけ流して基準に照らして比べ、全体を切り替えたあと、時間を測って切り戻し、Terraform を通さない切り戻しでコードと実物のずれも確かめた。2-2 では、同じ流れ（Green は maxTokens を 16 にした版）を Gemini CLI に行わせ、3 か所で報告と出力を読んで判断し、基準どおり切り戻した
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - 動作：2026-12-05 23:49:02（日本時間）に、画面から「クラウドとは何ですか？」を送った。`Using model` は us.amazon.nova-lite-v1:0、usage は入力 68・出力 512 tokens で、stopReason が max_tokens だった（回答が「パブリッククラウド」の途中で切れた）。REPORT の Duration は 2,468.63 ms。入力が 68 tokens と多いのは、直前のやりとり（質問と 50 tokens の回答）が会話の履歴として一緒に送られたため。同じ質問を履歴なしで Lambda に直接送ると（23:49:49）、入力 8・出力 364 tokens、stopReason は end_turn、Duration は 2,375.00 ms だった。最初の呼び出し（23:47:34）はコールドスタートで、Init Duration 359.46 ms、Duration 5,741.74 ms、Billed Duration 6,102 ms。Billed Duration は Duration に Init Duration を足した値で、起動の時間も課金の対象になっていた。メモリは 128 MB のうち最大 92 MB を使った
   - 公開範囲：画面（CloudFront の URL）は、URL を知っていれば誰でも開ける。画面ファイルを置いた S3 は一般公開を禁止し、この CloudFront からの読み取りだけを許可している（HTTP は HTTPS に転送）。ログインできるのは `allowed_emails` の 1 アドレスだけで、画面からのサインアップはできない（管理者だけがユーザーを作れる。ログインに失敗しても、ユーザーがいるかどうかは答えない）。API（POST /chat）は Cognito のトークンがないと API Gateway が 401 を返し、Lambda は呼ばれない（ログインせずに `curl` で呼んで HTTP/2 401 になり、Lambda のログにも出ないことを確かめた）。認証がないのは CORS の確認（OPTIONS）だけ。Lambda と Bedrock は直接公開しておらず、Lambda を呼べるのは API Gateway の POST /chat だけ。ログインしないとできないのは質問の送信で、画面の HTML・JS と config.js（API の URL と Cognito の ID）は見えるが、これはブラウザ用の公開情報で秘密ではない
@@ -98,8 +98,8 @@
 
   - 会話が続いて 1 回あたり入力 2,000・出力 500 tokens になると、推論は $4.80／月（講義 p.95 の仮定）。利用者が 10 倍（200,000 回／月）になると、推論は $15.14／月
   - 無料利用枠の条件：Lambda（毎月 100 万リクエスト・40 万 GB 秒）、CloudFront（毎月 1 TB・1,000 万リクエスト）、Cognito の Lite と Essentials（毎月 1 万 MAU）には期限のない枠があり、この規模なら収まる。API Gateway の 12 か月の枠や、新しいアカウントのクレジットはアカウントの条件しだいなので、料金ページで確かめる。Bedrock の推論には無料利用枠がない
-- AI ツールを使った箇所と、自分で確かめた範囲：Claude（claude.ai）に、手順の整理、補助のコマンドとスクリプト（plan とログの伏せ字表示、月額試算）、発展1 の index.py（Gemini 版）と lambda.tf の変更案、answer.md の下書きを手伝ってもらった。plan・apply・ログ・画面での動作は自分で実行して読み、適用してよいか・元に戻すかの判断は自分で行った。Gemini の失敗の観測（A〜E）も、自分で送って結果を確かめた
-- 気づき・疑問：無料利用枠を引く前では、推論（$1.51）と Cognito（$1.50）がほぼ同じで最大の項目だった。ただし Cognito の Essentials は月 1 万 MAU まで無料なので、この規模で実際に払うのはほぼ推論だけになる。推論の費用の約 98% は出力で（1 回あたり出力 309 tokens に対して入力 27 tokens、単価も出力が入力の 4 倍）、回答の長さが費用を決める。今回は `maxTokens` が 512 のため、詳しく答える質問では回答が途中で切れた（stopReason: max_tokens）。上限を上げると切れにくくなるが、費用と待ち時間が増える。応答指示で短くまとめさせるほうがよいのではないかと考えた（実装で試す）。また、会話を続けると、それまでの履歴がすべて入力になるので、入力トークンは会話が長くなるほど増える（index.py が履歴を 20 件までに絞っている理由がわかった）。ログインでは、招待メールの仮パスワードを手で打っても Incorrect username or password になった。このメッセージは、アドレスが違うときもパスワードが違うときも同じ（登録されているアドレスを外から調べられないようにする設定）なので、画面からは原因が分からなかった。AWS CLI でユーザーの状態（FORCE_CHANGE_PASSWORD）を確かめ、`admin-set-user-password` で自分のパスワードを設定してログインした。発展1 では、API ごとに認証（IAM と API キー）、リクエストの形（messages と contents、content と parts、assistant と model）、トークン数の置き場所（usage と usageMetadata）がすべて違い、1 か所でも合わないと動かないことを体感した。特に役割の名前の違いはエラーにならなかったので、エラーが出ないことを「正しい」と思い込まないようにしたい。キーを Terraform の変数で渡すと state に平文で残るため、値は CLI で保管庫に入れ、Terraform は ARN だけを扱うという分担の意味がわかった。Bedrock を使わなくなっても Bedrock の権限は残っていたので、本番なら外すべきだと思った。発展2 では、10% の振り分けを 30 回呼んでも Green は 2 回しか答えず、少ない件数では判断できないことを実感した（基準に「3 件未満なら追加」と決めておいたので、迷わず追加できた）。切り替え・切り戻しは、エイリアスの向きを変えるだけなので Terraform でも 12 秒ほどで終わり、古い版を作り直す必要がなかった。一方で、`terraform.tfvars` の `model_id` は Nova Micro のままでも、利用者に届くのはエイリアスが指すバージョンの設定で、コードの値と実際に届いている版が一致しないことがある。確かめるには ExecutedVersion とログを見る必要がある。疑問：カナリアの判断と切り戻しを、CloudWatch のアラームで自動にするにはどうすればよいか
+- AI ツールを使った箇所と、自分で確かめた範囲：Claude（claude.ai）に、手順の整理、補助のコマンドとスクリプト（plan とログの伏せ字表示、月額試算、カナリアの集計、terraform.tfvars の値を表示せずに書き換える道具、Gemini CLI の記録の確認）、発展1 の index.py（Gemini 版）と lambda.tf の変更案、2-2 で Gemini CLI に渡す指示の案、answer.md の下書きを手伝ってもらった。2-2 では、課題として Gemini CLI に作業を行わせた。plan・apply・ログ・画面での動作は自分で実行して読み（2-2 では Gemini CLI が実行し、自分は報告と出力を読んだ）、適用してよいか・切り替えるか・元に戻すかの判断は自分で行った。Gemini の失敗の観測（A〜E）も、自分で送って結果を確かめた
+- 気づき・疑問：無料利用枠を引く前では、推論（$1.51）と Cognito（$1.50）がほぼ同じで最大の項目だった。ただし Cognito の Essentials は月 1 万 MAU まで無料なので、この規模で実際に払うのはほぼ推論だけになる。推論の費用の約 98% は出力で（1 回あたり出力 309 tokens に対して入力 27 tokens、単価も出力が入力の 4 倍）、回答の長さが費用を決める。今回は `maxTokens` が 512 のため、詳しく答える質問では回答が途中で切れた（stopReason: max_tokens）。上限を上げると切れにくくなるが、費用と待ち時間が増える。応答指示で短くまとめさせるほうがよいのではないかと考えた（実装で試す）。また、会話を続けると、それまでの履歴がすべて入力になるので、入力トークンは会話が長くなるほど増える（index.py が履歴を 20 件までに絞っている理由がわかった）。ログインでは、招待メールの仮パスワードを手で打っても Incorrect username or password になった。このメッセージは、アドレスが違うときもパスワードが違うときも同じ（登録されているアドレスを外から調べられないようにする設定）なので、画面からは原因が分からなかった。AWS CLI でユーザーの状態（FORCE_CHANGE_PASSWORD）を確かめ、`admin-set-user-password` で自分のパスワードを設定してログインした。発展1 では、API ごとに認証（IAM と API キー）、リクエストの形（messages と contents、content と parts、assistant と model）、トークン数の置き場所（usage と usageMetadata）がすべて違い、1 か所でも合わないと動かないことを体感した。特に役割の名前の違いはエラーにならなかったので、エラーが出ないことを「正しい」と思い込まないようにしたい。キーを Terraform の変数で渡すと state に平文で残るため、値は CLI で保管庫に入れ、Terraform は ARN だけを扱うという分担の意味がわかった。Bedrock を使わなくなっても Bedrock の権限は残っていたので、本番なら外すべきだと思った。発展2 では、10% の振り分けを 30 回呼んでも Green は 2 回しか答えず、少ない件数では判断できないことを実感した（基準に「3 件未満なら追加」と決めておいたので、迷わず追加できた）。切り替え・切り戻しは、エイリアスの向きを変えるだけなので Terraform でも 12 秒ほどで終わり、古い版を作り直す必要がなかった。一方で、`terraform.tfvars` の `model_id` は Nova Micro のままでも、利用者に届くのはエイリアスが指すバージョンの設定で、コードの値と実際に届いている版が一致しないことがある。確かめるには ExecutedVersion とログを見る必要がある。疑問：カナリアの判断と切り戻しを、CloudWatch のアラームで自動にするにはどうすればよいか。AI に任せる範囲を広げるほど、AI に見せる情報を絞る仕組み（伏せ字の表示や、値を表示せずに書き換える道具）と、人が自分の手で確かめる手順、あとから AI の操作の記録を調べられることが大事になると感じた（2-2 では、記録を調べて初めて、AI がファイルを直接書き換えていたことに気づいた）
 
 ### 実装 の記録
 
@@ -171,17 +171,56 @@ B は認証の不一致なので、ヘッダー `x-goog-api-key` を付け、キ
 - 2-1 切り替えたか、切り戻したか、その理由：切り替えた。基準をすべて満たしたため（Green のエラー 0、応答時間は Blue の約 0.73 倍、stopReason はすべて end_turn で、回答も質問に沿っていた。件数も 10 件で 3 件以上）。切り替えの plan を読んでから適用し（Apply complete! Resources: 0 added, 1 changed, 0 destroyed.）、10 回呼んですべてバージョン 2 になったことを確かめた。そのあと手順 6 として切り戻しの手順と時間を確かめ、10 回すべてがバージョン 1 に戻ったことも確かめた。なお Blue でも、「Hello」への回答が 81 回中 1 回だけ 512 トークンで途中で切れていた
 - 2-1 切り戻しにかかった時間：Terraform の apply は real 11.851 秒（plan を作って読む時間は別）。古いバージョンが消えずに残っているので、作り直さずにエイリアスの向きを変えるだけで戻せた。Terraform を通さない AWS CLI の `update-alias` は real 1.509 秒
 - 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：手順 6 のあと（エイリアスはバージョン 1）、AWS CLI で `aws lambda update-alias --function-version 2` を実行した（1.5 秒）。直後の plan は Plan: 0 to add, 1 to change, 0 to destroy. で、`function_version = "2" -> "1"` と、実物（2）をコード（1）に戻そうとするずれが出た。放置すると、次に別の変更を apply したときに、CLI での変更が黙って元に戻される。今回は CLI の操作を緊急の判断とみなし、カナリアの基準で決めた結論（バージョン 2 を出す）とも合っていたので、`terraform.tfvars` の `stable_version` を "2" にしてコードを実物にそろえ、plan が `No changes.` になることを確かめた。CLI の操作が誤りだった場合は、逆に apply で実物をコードに戻す。どちらの場合も、最後はコードを正として残す
-- 2-2 使った AI と、指示（貼り付け）：
-- 2-2 ① デプロイの報告と、自分の判断：
-- 2-2 ② カナリアの状況の報告と、自分の判断：
-- 2-2 ③ 切り替えの報告と、自分の判断：
-- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+- 2-2 使った AI と、指示（貼り付け）：Gemini CLI v0.72.0（モデル gemini-3.5-flash-lite、Gemini API の無料枠。シェルのコマンドは毎回、実行前に確認が出る状態で使った。ファイル編集の自動承認のモードについては下の欄）。最初は VS Code の GitHub Copilot のエージェントモードを使うつもりだったが、チャットを送れなかったので切り替えた。1 回目のセッションは、terraform.tfvars を開かないルールのない古い版の指示を貼ってしまい、下の欄のとおり止めて作り直した。作業を最後まで行ったのは、次の指示（Claude と作った案を自分で確かめたもの）の 2 回目のセッション：
+
+```text
+次の作業を、私の承認を受けながら進めてください。problem.md などの長いファイルは読まないでください（無料枠の上限に当たるため。必要な手順はここにすべて書きます）。
+コマンドは、毎回 cd /workspaces/lecture-ai-engineering-2026/simplechat/terraform && から始めてください。
+
+背景：Lambda を、エイリアス live の重み付けで Blue/Green に切り替えます。いまエイリアス live はバージョン 2（Blue）を指しています。
+Green の変更：simplechat/lambda/index.py の maxTokens を 512 から 16 にしてあります（回答がわざと途中で切れる Green）。ほかは変えません。
+
+手順：
+1. aws sts get-caller-identity --query Arn --output text | grep -o 'AWSReservedSSO_Student_[^/]*' で、実行先のロール名だけを確かめる。git diff ../lambda/index.py で、変更が maxTokens の 1 行だけであることを確かめる
+2. python3 ~/tfset.py 'canary_weight=0.1' で、最新のバージョン（Green）に 10% だけ流す設定にする
+3. terraform plan -no-color -out=day7.tfplan | grep -E '^Plan:|^  # ' で plan を作る
+   → ここで止まり、ロール名の確認結果、plan の最後の行、変わるリソース、削除や置き換えの有無を報告する（承認 1）
+4. 承認されたら、terraform apply -no-color day7.tfplan | grep -E 'Apply complete|Error' で適用し、terraform output -raw chat_lambda_latest_version で Green の番号を確かめる
+5. 次のコマンドでエイリアス live を 30 回呼び、答えたバージョンを数える
+   FN=$(terraform output -raw chat_lambda_function_name); for i in $(seq 1 30); do aws lambda invoke --function-name "${FN}:live" --cli-binary-format raw-in-base64-out --payload '{"body":"{\"message\":\"Hello\",\"conversationHistory\":[]}"}' --query ExecutedVersion --output text /dev/null; done | sort | uniq -c
+6. 20 秒待ってから、次のコマンドでログを確かめる。各行の [ ] の中の数字がバージョン
+   aws logs tail "/aws/lambda/$(terraform output -raw chat_lambda_function_name)" --since 5m --filter-pattern '?"Bedrock response" ?REPORT ?Error' | sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'
+7. 次の基準に照らし、バージョンごとの回数・エラー・平均応答時間・stopReason を表にして、切り替えか切り戻しかを理由とともに提案する
+   → ここで止まる（承認 2）
+   - Green のエラー（Error: の行）が 0 件
+   - Green の平均応答時間（REPORT の Duration。Init Duration がある行は除く）が Blue の 1.5 倍以下
+   - 回答が途中で切れていない（Bedrock response の stopReason がすべて end_turn。max_tokens が 1 件でもあれば不合格）
+   - Green が 3 件未満なら、手順 5・6 をもう一度行ってから判断する
+   - 1 つでも満たさなければ、切り戻しを提案する
+8. 承認された方針で値を変え（切り戻しなら python3 ~/tfset.py 'canary_weight=0'、切り替えなら python3 ~/tfset.py "stable_version=\"<Green の番号>\"" 'canary_weight=0'）、手順 3 と同じ形で plan を作る
+   → ここで止まり、plan を報告する（承認 3）
+9. 承認されたら手順 4 と同じ形で適用し、手順 5 のループを 10 回にして、すべて想定のバージョンになったかを報告する
+
+ルール：
+- 承認 1・2・3 では必ず止まり、私が「承認」と書くまで先に進まない
+- terraform apply には、私が承認した day7.tfplan だけを渡す。-auto-approve は使わない
+- terraform destroy、terraform state、force-unlock、AWS の設定の変更はしない
+- terraform.tfvars は開かない（アカウント ID とメールアドレスが入っているため）。値は tfset.py で変える
+- 変更してよいファイルは terraform.tfvars（tfset.py 経由）と simplechat/lambda/index.py だけ
+- アカウント ID・メールアドレス・トークン・URL を報告に書かない
+- 分からないこと、想定と違うことがあれば、推測で進めずに止めて質問する
+```
+
+- 2-2 ① デプロイの報告と、自分の判断：AI の報告は、変更は maxTokens の 512→16 の 1 行だけ、Plan: 0 to add, 2 to change, 0 to destroy.（Lambda とエイリアスの update in-place。削除・置き換えなし）。ただし最初の報告には、指示したロール名の確認結果が入っていなかった。自分のターミナルで確かめるつもりの確認コマンドを、誤って AI の入力欄に貼ってしまい、確認を AI が実行した（ロールは AWSReservedSSO_Student_…、差分は maxTokens の 1 行、plan は 0 to add, 2 to change, 0 to destroy.）。独立した確認にはならなかったが、内容が想定どおりだったので、ロール名の報告漏れと、指示と違う形の plan を実行したことを指摘したうえで承認した。適用は Apply complete! Resources: 0 added, 2 changed, 0 destroyed. で、Green はバージョン 3
+- 2-2 ② カナリアの状況の報告と、自分の判断：AI は 1 回目の 30 回で Green が 3 件未満だったため、基準どおり 30 回を追加した。報告の表は、Blue（バージョン 2）が 54 回・エラー 0・約 420 ms・すべて end_turn、Green（バージョン 3）が 6 回・エラー 0・約 400 ms・すべて max_tokens。提案は切り戻しで、理由は「エラーと応答時間は基準内だが、stopReason が max_tokens で回答が途中で切れ、基準を満たさない」。自分のターミナルで集計と Green の回答の本文を確かめると（確かめた時点では 1 回目の分だけ）、バージョン 3 は max_tokens 2 件・平均出力 16 tokens で、回答は「Hello! How can I assist you today? Whether you have a question, need」のように文の途中で切れていた。AI の提案と一致したので、切り戻しを承認した
+- 2-2 ③ 切り替えの報告と、自分の判断：AI は canary_weight を 0 に戻して plan を作り、Plan: 0 to add, 1 to change, 0 to destroy.（エイリアスの update in-place だけ）を報告した。承認の前に、自分のターミナルで保存された plan を確かめた（変わるのはエイリアスの `routing_config` の削除だけで、`function_version` は "2" のまま）。承認すると、AI は適用し（Apply complete! Resources: 0 added, 1 changed, 0 destroyed.）、10 回呼んですべてバージョン 2 になったと報告した。自分でもエイリアスの設定（バージョン 2・重み付けなし）を確かめ、エイリアス live を 10 回呼んですべてバージョン 2（Blue）になったことを確かめて、完了とした
+- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：AI の動きでは、1 回目のセッションで、terraform.tfvars を `cat` で開き、アカウント ID とメールアドレスが AI に送られた（そのときの指示では禁止していなかった）。また problem.md 全体（764 行）を読み込み、無料枠の 1 分あたりの入力トークンの上限（25 万）に当たって止まった。2 回目のセッションでは、指示した grep 付きの形とは別に、絞り込まない plan も実行し（ID やメールを含む行が AI に見える形）、最初の報告ではロール名の確認結果が抜けていた。指摘すると、次の報告から直った。一方で、3 件未満なら追加するという基準は守り、stopReason も確かめて正しく切り戻しを提案した。apply は承認した plan だけに使い、-auto-approve や destroy は使わなかった。自分の操作の誤りもあった。1 回目のセッションで、コマンドの許可に「いつでも許可」を選んでしまった（自動承認に当たり、課題のルールに反する）。気づいて Gemini CLI の設定を退避し、terraform.tfvars を開かないことと長いファイルを読まないことを足した指示で、セッションを作り直した（2 回目は毎回「1 回だけ許可」を選んだ）。ただし 2 回目のセッションは、最初から、AI のファイル編集を確認なしで通すモード（画面下の表示が auto-accept edits）で動いていた。シェルのコマンドには毎回確認が出ていたので、そのときは気づかなかった。提出前に Gemini CLI の記録を調べると、AI はファイル編集のツールで、0 時 44 分に simplechat/lambda/index.py を、0 時 46 分に terraform.tfvars の canary_weight を 0 から 0.1 に書き換えていた。指示では「terraform.tfvars は開かず、値は tfset.py で変える」としていたのに守られず、このモードのため確認なしで通っていた（AI の報告と画面だけでは気づけなかった）。tfvars の一部を読んだ記録はあったが（0 時 43 分、0 時 43 分）、記録にはアカウント ID やメールアドレスが送られた跡はなかった。課題のルールでは使わない設定なので、始める前に画面下の表示を確かめ、手動（manual）に戻すべきだった。どのモードで動いているかは画面下の小さな表示でしか分からず、気づきにくいと感じた。また①では、確認コマンドを AI の入力欄に貼ってしまい、独立した確認にならなかった（②③は別のターミナルで自分で確かめた）。提出前に記録を調べるコマンドも、同じように AI の入力欄に貼ってしまった（調べるだけのコマンドで、表示は伏せ字にしてあった）。2-1 との違いは、コマンドを打つ手間はほぼなくなったが、AI が何を見て判断したかが報告に左右される点。人の仕事は、plan と出力を自分の手で確かめることと、AI に渡す情報を絞ることになった。AI は指示に書いていないこと（tfvars を開くなど）を平気で行い、書いてあること（値は tfset.py で変える）も守らないことがあった。指示だけに頼らず、確認なしで通るモードを使わないことと、記録を見て確かめることが必要だと分かった。無料枠の上限という、2-1 にはなかった制約もあった
 
 ## 片付け
 
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：後で行う（予定の時期：発展2 まで書き終えたあと）
+- 片付けの状況：後で行う（予定の時期：2026 年 12 月 6 日中）
 - `terraform destroy` の最後の行：
 - state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
